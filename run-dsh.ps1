@@ -170,18 +170,32 @@ function Invoke-NpmDependencyAudit {
 function Repair-KnownPeerConflict {
     param([Parameter(Mandatory = $true)][pscustomobject]$Audit)
 
-    if ($Audit.Output -notmatch '(?i)invalid:\s+react@') { return $false }
+    $packageSpecs = @()
 
-    $reactPackage = Join-Path $nodeModules 'react\package.json'
-    $reactDomPackage = Join-Path $nodeModules 'react-dom\package.json'
-    if (-not (Test-Path -LiteralPath $reactPackage) -or -not (Test-Path -LiteralPath $reactDomPackage)) {
-        return $false
+    if ($Audit.Output -match '(?i)invalid:\s+react@') {
+        $reactPackage = Join-Path $nodeModules 'react\package.json'
+        $reactDomPackage = Join-Path $nodeModules 'react-dom\package.json'
+        if ((Test-Path -LiteralPath $reactPackage) -and (Test-Path -LiteralPath $reactDomPackage)) {
+            # rc.8 currently resolves React 19 next to use-sync-external-store@1.2.0,
+            # whose required peer range ends at React 18. Keep the renderer pair aligned.
+            Write-Output 'Repairing the incompatible React peer pair with React 18.3.1...'
+            $packageSpecs += @('react@18.3.1', 'react-dom@18.3.1')
+        }
     }
 
-    # rc.8 currently resolves React 19 next to use-sync-external-store@1.2.0,
-    # whose required peer range ends at React 18. Keep the renderer pair aligned.
-    Write-Output 'Repairing the incompatible React peer pair with React 18.3.1...'
-    Invoke-NpmInstall -PackageSpecs @('react@18.3.1', 'react-dom@18.3.1')
+    if ($Audit.Output -match '(?i)invalid:\s+@opentelemetry/api@') {
+        $otelApiPackage = Join-Path $nodeModules '@opentelemetry\api\package.json'
+        if (Test-Path -LiteralPath $otelApiPackage) {
+            # DSH 0.2.2+ ships the OpenTelemetry 2.x SDK, whose published peer
+            # ranges cap @opentelemetry/api below 1.10.0 while npm resolves the
+            # newest 1.10.0. 1.9.1 is the highest release accepted by them all.
+            Write-Output 'Repairing the incompatible @opentelemetry/api peer version with 1.9.1...'
+            $packageSpecs += '@opentelemetry/api@1.9.1'
+        }
+    }
+
+    if ($packageSpecs.Count -eq 0) { return $false }
+    Invoke-NpmInstall -PackageSpecs $packageSpecs
     return $true
 }
 

@@ -183,6 +183,12 @@ $prefixIndex = [Array]::IndexOf($NpmArguments, '--prefix')
             Write-Output '{"name":"runtime","problems":["invalid: react@19.2.8 node_modules/react"]}'
             exit 1
         }
+        $otelRepairMarker = Join-Path $runtimeRoot 'otel-peer-repaired.txt'
+        if ($env:DSH_TEST_PEER_MODE -eq 'incompatible-otel' -and -not (Test-Path -LiteralPath $otelRepairMarker)) {
+            [Console]::Error.WriteLine('npm error code ELSPROBLEMS')
+            Write-Output '{"name":"runtime","problems":["invalid: @opentelemetry/api@1.10.0 node_modules/@opentelemetry/api"]}'
+            exit 1
+        }
         if ($env:DSH_TEST_PEER_MODE -eq 'unknown-audit-error') {
             [Console]::Error.WriteLine('npm error code ELSPROBLEMS')
             Write-Output '{"name":"runtime","problems":["missing: unknown-package@1.0.0"]}'
@@ -224,6 +230,11 @@ $prefixIndex = [Array]::IndexOf($NpmArguments, '--prefix')
             [IO.File]::WriteAllText((Join-Path $reactRoot 'package.json'), '{"name":"react","version":"19.2.8"}', [Text.Encoding]::ASCII)
             [IO.File]::WriteAllText((Join-Path $reactDomRoot 'package.json'), '{"name":"react-dom","version":"19.2.8"}', [Text.Encoding]::ASCII)
         }
+        if ($env:DSH_TEST_PEER_MODE -eq 'incompatible-otel') {
+            $otelRoot = Join-Path $runtimeRoot 'node_modules\@opentelemetry\api'
+            New-Item -ItemType Directory -Force -Path $otelRoot | Out-Null
+            [IO.File]::WriteAllText((Join-Path $otelRoot 'package.json'), '{"name":"@opentelemetry/api","version":"1.10.0"}', [Text.Encoding]::ASCII)
+        }
     }
 
     if ($argumentText -match '@deepseek-ai/cordis-plugin-group@') {
@@ -244,6 +255,13 @@ $prefixIndex = [Array]::IndexOf($NpmArguments, '--prefix')
         [IO.File]::WriteAllText((Join-Path $reactRoot 'package.json'), '{"name":"react","version":"18.3.1"}', [Text.Encoding]::ASCII)
         [IO.File]::WriteAllText((Join-Path $reactDomRoot 'package.json'), '{"name":"react-dom","version":"18.3.1"}', [Text.Encoding]::ASCII)
         Set-Content -LiteralPath (Join-Path $runtimeRoot 'react-peer-repaired.txt') -Value 'ok' -Encoding ASCII
+    }
+
+    if ($argumentText -match '@opentelemetry/api@1\.9\.1') {
+        $otelRoot = Join-Path $runtimeRoot 'node_modules\@opentelemetry\api'
+        New-Item -ItemType Directory -Force -Path $otelRoot | Out-Null
+        [IO.File]::WriteAllText((Join-Path $otelRoot 'package.json'), '{"name":"@opentelemetry/api","version":"1.9.1"}', [Text.Encoding]::ASCII)
+        Set-Content -LiteralPath (Join-Path $runtimeRoot 'otel-peer-repaired.txt') -Value 'ok' -Encoding ASCII
     }
     exit 0
 '@
@@ -318,6 +336,20 @@ $prefixIndex = [Array]::IndexOf($NpmArguments, '--prefix')
         Assert-Equal 2 $lsCalls 'The incompatible graph must be audited before and after repair'
         $ready = Get-Content -LiteralPath (Join-Path $conflictRuntime 'dsh-runtime-ready.json') -Raw | ConvertFrom-Json
         Assert-Equal 2 $ready.SchemaVersion 'An invalid graph must never receive a legacy existence-only ready marker'
+    }
+
+    Invoke-Test 'repairs the known @opentelemetry/api peer conflict before marking the runtime ready' {
+        $otelRuntime = Join-Path $profileRoot 'dsh-launch\runtime-otel-conflict'
+        $logStart = if (Test-Path -LiteralPath $npmLog) { (Get-Item -LiteralPath $npmLog).Length } else { 0 }
+        $result = Invoke-Runtime -SelectedRuntimeRoot $otelRuntime -PeerMode 'incompatible-otel'
+        Assert-Equal 0 $result.ExitCode "A compatible @opentelemetry/api release should repair the published 0.2.x graph. Output:`n$($result.Output)"
+        $newCalls = [IO.File]::ReadAllText($npmLog).Substring([int]$logStart)
+        Assert-Match $newCalls '@opentelemetry/api@1\.9\.1' 'The repair must pin the highest release accepted by the SDK peer ranges'
+        $lsCalls = [regex]::Matches($newCalls, '(?m)^ls ').Count
+        Assert-Equal 2 $lsCalls 'The incompatible opentelemetry graph must be audited before and after repair'
+        $ready = Get-Content -LiteralPath (Join-Path $otelRuntime 'dsh-runtime-ready.json') -Raw | ConvertFrom-Json
+        Assert-Equal 2 $ready.SchemaVersion 'A repaired graph must receive the dependency-validation schema marker'
+        Assert-Equal 'npm-ls-all' $ready.ValidatedBy 'The ready marker must identify the complete npm dependency audit'
     }
 
     Invoke-Test 'keeps unknown npm audit failures fatal and writes their diagnostics' {
