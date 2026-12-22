@@ -2,7 +2,7 @@
 
 [中文](README.md) | [English](README.en.md)
 
-![License](https://img.shields.io/github/license/RYun601/dsh-launcher)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 ![Release](https://img.shields.io/github/v/release/RYun601/dsh-launcher)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D6)
 
@@ -215,4 +215,4 @@ dsh web
 
 ## 许可证
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE)
